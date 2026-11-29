@@ -13,6 +13,7 @@ import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.neoforge.NeoForgeTypes;
 import mezz.jei.api.recipe.IFocus;
 import mezz.jei.api.recipe.IFocusFactory;
+import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.IRecipeCategoriesLookup;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.recipe.RecipeIngredientRole;
@@ -27,6 +28,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -50,8 +52,11 @@ final class JeiLookupProbe {
         var manager = stub(IRecipeManager.class, (self, method, args) -> lookup);
         var ingredients = stub(IIngredientManager.class, (self, method, args) ->
                 Optional.of(typed(args[1])));
-        var factory = stub(IFocusFactory.class, (self, method, args) ->
-                focus((RecipeIngredientRole) args[0], (ITypedIngredient<?>) args[1]));
+        var factory = stub(IFocusFactory.class, (self, method, args) -> switch (method.getName()) {
+            case "createFocus" -> focus((RecipeIngredientRole) args[0], (ITypedIngredient<?>) args[1]);
+            case "createFocusGroup" -> stub(IFocusGroup.class, (s, m, a) -> List.copyOf((Collection<?>) args[0]));
+            default -> throw new AssertionError(method);
+        });
         var helpers = stub(IJeiHelpers.class, (self, method, args) -> factory);
         plugin.onRuntimeAvailable(stub(IJeiRuntime.class, (self, method, args) -> switch (method.getName()) {
             case "getRecipeManager" -> manager;
@@ -62,9 +67,18 @@ final class JeiLookupProbe {
         try {
             var virtual = VirtualFluidItem.createItemStack(Fluids.WATER);
             var wrapped = GenericStack.wrapInItemStack(AEFluidKey.of(Fluids.WATER), 1000);
+            var water = new FluidStack(Fluids.WATER, 1000);
+            var addonMeWater = typed(water);
+            var sidebarWater = typed(water);
+            AE2FCTJeiPlugin.markMeFluidIngredient(addonMeWater);
             var notVirtual = new ItemStack(Items.STICK);
             notVirtual.set(AE2FCTDataComponent.VIRTUAL_FLUID, virtual.get(AE2FCTDataComponent.VIRTUAL_FLUID));
             for (var role : RecipeIngredientRole.values()) {
+                config.showBucketRecipesForAe2FluidKeys.set(true);
+                plugin.getRecipeTypes(focus(role, sidebarWater));
+                assertTargets(plugin, queries, role, false, false);
+                plugin.getRecipeTypes(focus(role, typed(new ItemStack(Items.WATER_BUCKET))));
+                assertTargets(plugin, queries, role, false, false);
                 for (boolean bucket : new boolean[]{false, true}) {
                     for (boolean fluid : new boolean[]{false, true}) {
                         config.showBucketRecipesForVirtualFluids.set(bucket);
@@ -73,11 +87,29 @@ final class JeiLookupProbe {
                         assertTargets(plugin, queries, role, bucket, fluid);
                     }
                     config.showBucketRecipesForAe2FluidKeys.set(bucket);
+                    plugin.getRecipeTypes(focus(role, addonMeWater));
+                    assertTargets(plugin, queries, role, bucket, false);
                     plugin.getRecipeTypes(focus(role, typed(wrapped)));
                     assertTargets(plugin, queries, role, bucket, bucket);
                 }
                 plugin.getRecipeTypes(focus(role, typed(notVirtual)));
                 assertTargets(plugin, queries, role, false, false);
+            }
+            var input = focus(RecipeIngredientRole.INPUT, typed(virtual));
+            var catalyst = focus(RecipeIngredientRole.CATALYST, sidebarWater);
+            var group = stub(IFocusGroup.class, (self, method, args) -> List.of(input, catalyst));
+            config.showFluidRecipesForVirtualFluids.set(false);
+            config.showBucketRecipesForVirtualFluids.set(false);
+            if (AE2FCTJeiPlugin.withFluidLayoutFocuses(group) != group) {
+                throw new AssertionError("Disabled virtual lookup changed layout focus");
+            }
+            config.showBucketRecipesForVirtualFluids.set(true);
+            var layout = AE2FCTJeiPlugin.withFluidLayoutFocuses(group).getAllFocuses();
+            if (layout.size() != 3 || layout.stream().noneMatch(f -> f == input)
+                    || layout.stream().noneMatch(f -> f == catalyst)
+                    || layout.stream().noneMatch(f -> f.getRole() == RecipeIngredientRole.INPUT
+                            && f.getTypedValue().getIngredient() instanceof ItemStack stack && stack.is(Items.WATER_BUCKET))) {
+                throw new AssertionError("Expected an input water bucket and both original layout focuses");
             }
         } finally {
             config.showBucketRecipesForVirtualFluids.set(oldBucket);

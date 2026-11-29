@@ -2,6 +2,7 @@ package me.myogoo.ae2fct.integration.jei;
 
 import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.GenericStack;
+import com.google.common.collect.MapMaker;
 import me.myogoo.ae2fct.Ae2fct;
 import me.myogoo.ae2fct.config.FluidCraftingConfig;
 import me.myogoo.ae2fct.init.AE2FCTDataComponent;
@@ -17,6 +18,7 @@ import mezz.jei.api.gui.builder.ITooltipBuilder;
 import mezz.jei.api.gui.drawable.IDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
 import mezz.jei.api.helpers.IGuiHelper;
+import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.neoforge.NeoForgeTypes;
 import mezz.jei.api.recipe.IFocus;
 import mezz.jei.api.recipe.IFocusGroup;
@@ -41,14 +43,20 @@ import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.FluidUtil;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 @JeiPlugin
 public final class AE2FCTJeiPlugin implements IModPlugin, IRecipeManagerPlugin {
     private static final RecipeType<RecipeHolder<CraftingRecipe>> VIRTUAL_FLUID_BLACKLIST =
             new RecipeType<>(VirtualFluidBlacklistRecipes.CATEGORY_ID, recipeHolderClass());
-    private IJeiRuntime runtime;
+    // A returned ME clickable and a JEI sidebar entry can contain identical water. Mark the
+    // typed object, never the fluid value. weakKeys uses identity and doesn't retain old slots.
+    private static final Set<ITypedIngredient<?>> meFluidIngredients =
+            Collections.newSetFromMap(new MapMaker().weakKeys().makeMap());
+    private static IJeiRuntime runtime;
 
     @Override
     public ResourceLocation getPluginUid() {
@@ -85,12 +93,13 @@ public final class AE2FCTJeiPlugin implements IModPlugin, IRecipeManagerPlugin {
 
     @Override
     public void onRuntimeAvailable(IJeiRuntime runtime) {
-        this.runtime = runtime;
+        AE2FCTJeiPlugin.runtime = runtime;
     }
 
     @Override
     public void onRuntimeUnavailable() {
         runtime = null;
+        meFluidIngredients.clear();
     }
 
     @Override
@@ -117,25 +126,55 @@ public final class AE2FCTJeiPlugin implements IModPlugin, IRecipeManagerPlugin {
         return List.of();
     }
 
-    private List<IFocus<?>> fluidTargets(IFocus<?> focus) {
-        if (runtime == null || !(focus.getTypedValue().getIngredient() instanceof ItemStack item)) {
+    public static void markMeFluidIngredient(ITypedIngredient<?> ingredient) {
+        if (ingredient.getType() == NeoForgeTypes.FLUID_STACK) {
+            meFluidIngredients.add(ingredient);
+        }
+    }
+
+    public static IFocusGroup withFluidLayoutFocuses(IFocusGroup original) {
+        List<IFocus<?>> expanded = null;
+        for (var focus : original.getAllFocuses()) {
+            var targets = fluidTargets(focus);
+            if (!targets.isEmpty()) {
+                if (expanded == null) {
+                    expanded = new ArrayList<>(original.getAllFocuses());
+                }
+                expanded.addAll(targets);
+            }
+        }
+        return expanded == null ? original : runtime.getJeiHelpers().getFocusFactory().createFocusGroup(expanded);
+    }
+
+    private static List<IFocus<?>> fluidTargets(IFocus<?> focus) {
+        if (runtime == null) {
             return List.of();
         }
-        var virtual = FluidCraftingHelper.isVirtualFluidItem(item)
-                ? item.get(AE2FCTDataComponent.VIRTUAL_FLUID) : null;
-        var wrapped = GenericStack.unwrapItemStack(item);
         FluidStack fluid;
         boolean showBucket;
         boolean showFluid;
-        if (virtual != null) {
-            fluid = virtual.fluid();
-            showBucket = FluidCraftingConfig.showBucketRecipesForVirtualFluids();
-            showFluid = FluidCraftingConfig.showFluidRecipesForVirtualFluids();
-        } else if (wrapped != null && wrapped.what() instanceof AEFluidKey key
+        var source = focus.getTypedValue();
+        if (source.getIngredient() instanceof ItemStack item) {
+            var virtual = FluidCraftingHelper.isVirtualFluidItem(item)
+                    ? item.get(AE2FCTDataComponent.VIRTUAL_FLUID) : null;
+            var wrapped = GenericStack.unwrapItemStack(item);
+            if (virtual != null) {
+                fluid = virtual.fluid();
+                showBucket = FluidCraftingConfig.showBucketRecipesForVirtualFluids();
+                showFluid = FluidCraftingConfig.showFluidRecipesForVirtualFluids();
+            } else if (wrapped != null && wrapped.what() instanceof AEFluidKey key
+                    && FluidCraftingConfig.showBucketRecipesForAe2FluidKeys()) {
+                fluid = key.toStack((int) AEFluidKey.AMOUNT_BUCKET);
+                showBucket = true;
+                showFluid = true;
+            } else {
+                return List.of();
+            }
+        } else if (source.getIngredient() instanceof FluidStack nativeFluid && meFluidIngredients.contains(source)
                 && FluidCraftingConfig.showBucketRecipesForAe2FluidKeys()) {
-            fluid = key.toStack((int) AEFluidKey.AMOUNT_BUCKET);
+            fluid = nativeFluid.copyWithAmount((int) AEFluidKey.AMOUNT_BUCKET);
             showBucket = true;
-            showFluid = true;
+            showFluid = false; // JEI already handles the original fluid focus.
         } else {
             return List.of();
         }
@@ -143,7 +182,7 @@ public final class AE2FCTJeiPlugin implements IModPlugin, IRecipeManagerPlugin {
             return List.of();
         }
 
-        // Only wrapped/virtual inputs expand, so standard bucket/fluid lookups don't re-enter this translation.
+        // Targets are ordinary, unmarked ingredients, so nested public lookups do not expand again.
         var ingredientManager = runtime.getIngredientManager();
         var factory = runtime.getJeiHelpers().getFocusFactory();
         List<IFocus<?>> targets = new ArrayList<>(2);

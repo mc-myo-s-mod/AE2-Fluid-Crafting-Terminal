@@ -66,6 +66,9 @@ public final class Plugin implements IMixinConfigPlugin {
         if (mixinClassName.contains(".emi.")) {
             return isLoaded("emi");
         }
+        if (mixinClassName.endsWith(".AEGuiContainerHandlerMixin")) {
+            return !isLoaded("emi") && isLoaded("jei") && isLoaded("ae2jeiintegration");
+        }
         if (mixinClassName.contains(".jei.")) {
             return !isLoaded("emi") && isLoaded("jei");
         }

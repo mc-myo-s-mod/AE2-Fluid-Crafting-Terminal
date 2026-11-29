@@ -34,6 +34,8 @@
     "itemlists.ETRecipeTransferPreviewMixin",
     "emi.EmiApiAccessor",
     "emi.EmiScreenManagerMixin",
+    "jei.AEGuiContainerHandlerMixin",
+    "jei.RecipeLayoutMixin",
     "jei.et.ETJeiRecipeTransferMixin",
     "rei.EntryWidgetMixin",
     "rei.ScreenOverlayImplMixin"
