@@ -1,8 +1,13 @@
 package me.myogoo.ae2fct.integration.jei;
 
+import appeng.api.stacks.AEFluidKey;
+import appeng.api.stacks.GenericStack;
 import me.myogoo.ae2fct.Ae2fct;
+import me.myogoo.ae2fct.config.FluidCraftingConfig;
+import me.myogoo.ae2fct.init.AE2FCTDataComponent;
 import me.myogoo.ae2fct.init.AE2FCTItems;
 import me.myogoo.ae2fct.integration.recipeviewer.VirtualFluidBlacklistRecipes;
+import me.myogoo.ae2fct.util.FluidCraftingHelper;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.constants.VanillaTypes;
@@ -12,17 +17,17 @@ import mezz.jei.api.gui.builder.ITooltipBuilder;
 import mezz.jei.api.gui.drawable.IDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
 import mezz.jei.api.helpers.IGuiHelper;
-import mezz.jei.api.helpers.IPlatformFluidHelper;
-import mezz.jei.api.ingredients.IIngredientType;
-import mezz.jei.api.ingredients.ITypedIngredient;
+import mezz.jei.api.neoforge.NeoForgeTypes;
+import mezz.jei.api.recipe.IFocus;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.RecipeType;
+import mezz.jei.api.recipe.advanced.IRecipeManagerPlugin;
 import mezz.jei.api.recipe.category.IRecipeCategory;
+import mezz.jei.api.registration.IAdvancedRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.registration.IRecipeCatalystRegistration;
 import mezz.jei.api.registration.IRecipeRegistration;
-import mezz.jei.api.registration.ISubtypeRegistration;
-import mezz.jei.api.runtime.IIngredientManager;
+import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.RegistryAccess;
@@ -31,27 +36,23 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
-import net.minecraft.world.level.material.Fluid;
-import net.minecraft.world.level.material.Fluids;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.FluidUtil;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 @JeiPlugin
-public final class AE2FCTJeiPlugin implements IModPlugin {
+public final class AE2FCTJeiPlugin implements IModPlugin, IRecipeManagerPlugin {
     private static final RecipeType<RecipeHolder<CraftingRecipe>> VIRTUAL_FLUID_BLACKLIST =
             new RecipeType<>(VirtualFluidBlacklistRecipes.CATEGORY_ID, recipeHolderClass());
-    private static IPlatformFluidHelper<?> fluidHelper;
+    private IJeiRuntime runtime;
 
     @Override
     public ResourceLocation getPluginUid() {
         return ResourceLocation.fromNamespaceAndPath(Ae2fct.MODID, "virtual_fluid_lookup");
-    }
-
-    @Override
-    public <T> void registerFluidSubtypes(ISubtypeRegistration registration,
-            IPlatformFluidHelper<T> platformFluidHelper) {
-        fluidHelper = platformFluidHelper;
     }
 
     @Override
@@ -75,31 +76,89 @@ public final class AE2FCTJeiPlugin implements IModPlugin {
         registration.addRecipeCatalyst(AE2FCTItems.TERMINAL_FLUID_INTERACT_CARD.get(), VIRTUAL_FLUID_BLACKLIST);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    public static Optional<ITypedIngredient<?>> createTypedFluidIngredient(IIngredientManager ingredientManager, Fluid fluid,
-            long amount) {
-        if (fluidHelper == null || fluid == Fluids.EMPTY) {
-            return Optional.empty();
+    @Override
+    public void registerAdvanced(IAdvancedRegistration registration) {
+        if (!ModList.get().isLoaded("emi")) {
+            registration.addRecipeManagerPlugin(this);
         }
-        IPlatformFluidHelper helper = fluidHelper;
-        Object ingredient = helper.create(fluid.builtInRegistryHolder(), amount);
-        IIngredientType type = helper.getFluidIngredientType();
-        return ingredientManager.createTypedIngredient(type, ingredient).map(it -> (ITypedIngredient<?>) it);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    public static Optional<ITypedIngredient<?>> createTypedFluidIngredient(IIngredientManager ingredientManager,
-            FluidStack fluidStack) {
-        if (fluidHelper == null || fluidStack.isEmpty()) {
-            return Optional.empty();
+    @Override
+    public void onRuntimeAvailable(IJeiRuntime runtime) {
+        this.runtime = runtime;
+    }
+
+    @Override
+    public void onRuntimeUnavailable() {
+        runtime = null;
+    }
+
+    @Override
+    public <V> List<RecipeType<?>> getRecipeTypes(IFocus<V> focus) {
+        List<IFocus<?>> targets = fluidTargets(focus);
+        if (targets.isEmpty()) {
+            return List.of();
         }
-        IPlatformFluidHelper helper = fluidHelper;
-        Object ingredient = helper.create(
-                fluidStack.getFluidHolder(),
-                fluidStack.getAmount(),
-                fluidStack.getComponentsPatch());
-        IIngredientType type = helper.getFluidIngredientType();
-        return ingredientManager.createTypedIngredient(type, ingredient).map(it -> (ITypedIngredient<?>) it);
+        return runtime.getRecipeManager().createRecipeCategoryLookup().limitFocus(targets).get()
+                .<RecipeType<?>>map(IRecipeCategory::getRecipeType).toList();
+    }
+
+    @Override
+    public <T, V> List<T> getRecipes(IRecipeCategory<T> category, IFocus<V> focus) {
+        List<IFocus<?>> targets = fluidTargets(focus);
+        if (targets.isEmpty()) {
+            return List.of();
+        }
+        return runtime.getRecipeManager().createRecipeLookup(category.getRecipeType()).limitFocus(targets).get().toList();
+    }
+
+    @Override
+    public <T> List<T> getRecipes(IRecipeCategory<T> category) {
+        return List.of();
+    }
+
+    private List<IFocus<?>> fluidTargets(IFocus<?> focus) {
+        if (runtime == null || !(focus.getTypedValue().getIngredient() instanceof ItemStack item)) {
+            return List.of();
+        }
+        var virtual = FluidCraftingHelper.isVirtualFluidItem(item)
+                ? item.get(AE2FCTDataComponent.VIRTUAL_FLUID) : null;
+        var wrapped = GenericStack.unwrapItemStack(item);
+        FluidStack fluid;
+        boolean showBucket;
+        boolean showFluid;
+        if (virtual != null) {
+            fluid = virtual.fluid();
+            showBucket = FluidCraftingConfig.showBucketRecipesForVirtualFluids();
+            showFluid = FluidCraftingConfig.showFluidRecipesForVirtualFluids();
+        } else if (wrapped != null && wrapped.what() instanceof AEFluidKey key
+                && FluidCraftingConfig.showBucketRecipesForAe2FluidKeys()) {
+            fluid = key.toStack((int) AEFluidKey.AMOUNT_BUCKET);
+            showBucket = true;
+            showFluid = true;
+        } else {
+            return List.of();
+        }
+        if (fluid.isEmpty()) {
+            return List.of();
+        }
+
+        // Only wrapped/virtual inputs expand, so standard bucket/fluid lookups don't re-enter this translation.
+        var ingredientManager = runtime.getIngredientManager();
+        var factory = runtime.getJeiHelpers().getFocusFactory();
+        List<IFocus<?>> targets = new ArrayList<>(2);
+        if (showBucket) {
+            var bucket = FluidUtil.getFilledBucket(fluid);
+            if (!bucket.isEmpty()) {
+                ingredientManager.createTypedIngredient(VanillaTypes.ITEM_STACK, bucket, false)
+                        .ifPresent(typed -> targets.add(factory.createFocus(focus.getRole(), typed)));
+            }
+        }
+        if (showFluid) {
+            ingredientManager.createTypedIngredient(NeoForgeTypes.FLUID_STACK, fluid, false)
+                    .ifPresent(typed -> targets.add(factory.createFocus(focus.getRole(), typed)));
+        }
+        return targets;
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
