@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.0.2 (Minecraft 26.1.2)
+
+- Restored support for JEI `29.33.0.87` and newer. Looking up ME or virtual fluids keeps the matching bucket visible in recipes without changing ordinary JEI fluid entries.
+
 ## 26.0.1 (Minecraft 26.1.2)
 
 ### Fixes

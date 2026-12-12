@@ -183,7 +183,6 @@ dependencies {
             break
         case 'jei':
             runtimeOnly fg.deobf("mezz.jei:jei-${minecraft_version}-forge:${JEI_version}")
-            runtimeOnly fg.deobf("curse.maven:ae2-jei-integration-1074338:5748513")
             break
         case 'rei':
             runtimeOnly fg.deobf("me.shedaniel:RoughlyEnoughItems-forge:${REI_version}")
@@ -222,7 +221,7 @@ tasks.named('processResources', ProcessResources).configure {
             mod_authors            : mod_authors,
             mod_description        : mod_description,
             Myotus_version         : Myotus_version,
-            JEI_min_version        : JEI_min_version
+            JEI_version_range      : JEI_version_range
     ]
 
     inputs.properties replaceProperties

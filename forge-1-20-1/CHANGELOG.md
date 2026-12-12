@@ -1,5 +1,9 @@
 # Changelog
 
+## 15.1.2 (Minecraft 1.20.1)
+
+- Restored JEI support from `15.32.0.173` onward, except the broken Forge builds `15.70.0.221` and `15.71.0.222`. Fluid lookups keep the matching bucket visible in recipes without changing ordinary JEI fluid entries.
+
 ## 15.1.1 (Minecraft 1.20.1)
 
 ### Fixes

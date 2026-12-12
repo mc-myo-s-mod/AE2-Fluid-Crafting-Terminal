@@ -39,6 +39,7 @@ public final class BlacklistClientSmoke {
             if (ModList.get().isLoaded("jei")) {
                 lookup.ensureInitialized(UseCraftingRecipeTransfer.class);
                 lookup.ensureInitialized(BlacklistRecipeCategory.class);
+                JeiLookupProbe.run();
             }
             if (ModList.get().isLoaded("roughlyenoughitems")) {
                 lookup.ensureInitialized(AE2FCTReiPlugin.class);

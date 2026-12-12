@@ -30,7 +30,8 @@
     "minecraft.AbstractContainerMenuMixin"
   ],
   "client": [
-    "jei.IngredientCommandsMixin",
+    "jei.AeGuiContainerHandlerMixin",
+    "jei.RecipeLayoutMixin",
     "jei.RecipeTransferPolicyMixin",
     "jei.et.ETJeiRecipeTransferMixin",
     "EncodingHelperMixin",
